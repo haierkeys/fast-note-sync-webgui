@@ -24,3 +24,9 @@ dist-ssr
 *.sln
 *.sw?
 .env
+
+# Excalidraw fonts are copied into public/static/fonts/*/ at build time
+public/static/fonts/*/
+
+# TypeScript incremental build info
+*.tsbuildinfo

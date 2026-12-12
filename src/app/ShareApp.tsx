@@ -466,6 +466,7 @@ export function ShareApp() {
                         <div className="flex-1 min-w-0 overflow-visible rounded-2xl border bg-card shadow-sm">
                             <MarkdownEditor
                                 value={note.content}
+                                notePath={note.path}
                                 readOnly={true}
                                 initialMode="preview"
                                 vault="" // Shared note doesn't need vault context for simple display

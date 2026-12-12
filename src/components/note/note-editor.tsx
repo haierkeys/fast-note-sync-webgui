@@ -87,6 +87,13 @@ export function NoteEditor({
     const [viewLayout, setViewLayout] = useState<"single" | "split">("single");
     const [splitReversed, setSplitReversed] = useState(false);
     const [shareModalOpen, setShareModalOpen] = useState(false);
+
+    // Excalidraw notes are canvases first; open them in preview so the user
+    // sees the drawing instead of the compressed JSON source. The toolbar
+    // toggle can still switch to the raw markdown editor.
+    useEffect(() => {
+        if (/\.excalidraw(\.md)?$/i.test(path)) setIsPreviewMode(true);
+    }, [path]);
     const titleInputRef = useRef<HTMLInputElement>(null);
     const [showToc, setShowToc] = useState(() => {
         if (typeof window !== "undefined") {

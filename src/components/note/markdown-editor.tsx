@@ -3,7 +3,7 @@ import "./markdown-editor.css";
 import { markdown } from "@codemirror/lang-markdown";
 import { EditorView, placeholder as cmPlaceholder } from "@codemirror/view";
 import CodeMirror from "@uiw/react-codemirror";
-import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import React, { forwardRef, lazy, memo, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { MermaidBlock } from "./mermaid-block";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -29,9 +29,22 @@ import { useTheme } from "@/components/context/theme-context";
 import { useToc } from "@/components/context/toc-context";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { buildApiHeaders } from "@/lib/utils/api-headers";
 import { getBrowserLang } from "@/i18n/utils";
 import env from "@/env.ts";
 import { createHeadingIdGenerator, createHeadingSlug } from "./heading-id";
+
+// Excalidraw is a large dependency; keep it out of the main editor chunk and
+// only download it when a drawing is opened.
+const ExcalidrawViewer = lazy(() => import("./excalidraw/excalidraw-viewer"));
+const ExcalidrawEmbed = lazy(() => import("./excalidraw/excalidraw-embed"));
+const ExcalidrawBlock = lazy(() => import("./excalidraw/excalidraw-block"));
+
+function isExcalidrawPath(path?: string): boolean {
+    if (!path) return false;
+    const lower = path.toLowerCase();
+    return lower.endsWith(".excalidraw.md") || lower.endsWith(".excalidraw");
+}
 
 const CALLOUT_ICONS: Record<string, LucideIcon> = {
     "pencil": Pencil,
@@ -213,6 +226,8 @@ const OBSIDIAN_SANITIZE_SCHEMA = {
         ...(defaultSchema.attributes ?? {}),
         span: [...(defaultSchema.attributes?.span ?? []), "className", "title", "style", "aria-hidden"],
         img: [...(defaultSchema.attributes?.img ?? []), "width"],
+        // Placeholder emitted by the ![[Drawing.excalidraw]] rewriter.
+        div: [...(defaultSchema.attributes?.div ?? []), "className", "dataExcalidrawEmbed"],
         // Whitelist of safe presentation/playback attributes only — no event
         // handlers (onload/onerror/etc) and no scriptable URLs because the
         // default schema's protocol allowlist is enforced on src.
@@ -855,6 +870,11 @@ export function transformObsidianSyntax(
         const rawPath = rawTarget.split("#")[0].trim();
         if (!rawPath) return match;
 
+        // Excalidraw embeds are canvases, not downloadable attachments.
+        if (isExcalidrawPath(rawPath)) {
+            return `<div class="excalidraw-embed" data-excalidraw-embed="${escapeHtmlAttribute(rawPath)}"></div>`;
+        }
+
         const resolvedPath = fileLinks[rawPath] || rawPath;
         const apiUrl = shareId && shareToken
             ? buildShareFileApiUrl(shareId, shareToken, resolvedPath, password)
@@ -1321,6 +1341,20 @@ const markdownComponents: Components = {
             return <MermaidBlock code={value.replace(/\n$/, "")} />;
         }
 
+        if (className && className.split(" ").includes("language-excalidraw")) {
+            return (
+                <Suspense
+                    fallback={
+                        <div className="my-4 flex min-h-[200px] items-center justify-center rounded-lg border border-border/60 bg-muted/20 text-xs text-muted-foreground">
+                            正在加载绘图…
+                        </div>
+                    }
+                >
+                    <ExcalidrawBlock code={value.replace(/\n$/, "")} />
+                </Suspense>
+            );
+        }
+
         if (isInline) {
             return (
                 <code className="rounded bg-muted px-1.5 py-0.5 text-[0.9em]" {...props}>
@@ -1452,6 +1486,80 @@ export const MarkdownEditor = forwardRef<MarkdownEditorRef, MarkdownEditorProps>
                 }
             }
         }, [onWikiLinkClick]);
+
+        // Resolve an attachment referenced by an Excalidraw drawing. The URL
+        // builders already encode the auth token (private) or share token
+        // (shared page), matching the existing image rewriters.
+        const resolveExcalidrawFileUrl = useCallback((path: string) => {
+            // Shared notes rewrite Embedded Files to authorized share URLs.
+            if (/^(https?:)?\/\//i.test(path) || path.startsWith("/") || path.startsWith("data:")) {
+                return path;
+            }
+            const resolvedPath = fileLinks[path] || path;
+            if (shareId && shareToken) {
+                return buildShareFileApiUrl(shareId, shareToken, resolvedPath, password);
+            }
+            return buildFileApiUrl(vault, resolvedPath, tokenRef.current);
+        }, [fileLinks, vault, shareId, shareToken, password]);
+
+        // `![[Drawing.excalidraw]]` points at a *note* (`Drawing.excalidraw.md`),
+        // not an attachment. Resolve the real note path through the note search
+        // API, then read its content. In a share page arbitrary notes are not
+        // exposed, so return null and let the embed show its fallback.
+        const loadExcalidrawEmbedContent = useCallback(async (target: string): Promise<string | null> => {
+            if ((shareId && shareToken) || !vault) return null;
+
+            const apiUrl = env.API_URL.endsWith("/") ? env.API_URL.slice(0, -1) : env.API_URL;
+            const clean = target.replace(/^\/+/, "").replace(/\.md$/i, "");
+            if (!clean) return null;
+
+            try {
+                const searchParams = new URLSearchParams({
+                    vault,
+                    page: "1",
+                    pageSize: "50",
+                    keyword: clean,
+                    sortBy: "path",
+                    sortOrder: "asc",
+                });
+                const searchRes = await fetch(`${apiUrl}/api/notes?${searchParams.toString()}`, {
+                    cache: "no-store",
+                    headers: buildApiHeaders({
+                        token: tokenRef.current,
+                        includeContentType: false,
+                        includeDomain: false,
+                        includeLang: false,
+                    }),
+                });
+                if (!searchRes.ok) return null;
+
+                const searchData = await searchRes.json() as { data?: { list?: Array<{ path: string; pathHash?: string }> } };
+                const list = searchData.data?.list ?? [];
+                const match = list.find(item => {
+                    const notePath = item.path.replace(/\.md$/i, "");
+                    return notePath === clean || notePath.endsWith(`/${clean}`);
+                });
+                if (!match) return null;
+
+                const noteParams = new URLSearchParams({ vault, path: match.path });
+                if (match.pathHash) noteParams.set("pathHash", match.pathHash);
+                const noteRes = await fetch(`${apiUrl}/api/note?${noteParams.toString()}`, {
+                    cache: "no-store",
+                    headers: buildApiHeaders({
+                        token: tokenRef.current,
+                        includeContentType: false,
+                        includeDomain: false,
+                        includeLang: false,
+                    }),
+                });
+                if (!noteRes.ok) return null;
+
+                const noteData = await noteRes.json() as { data?: { content?: string } };
+                return typeof noteData.data?.content === "string" ? noteData.data.content : null;
+            } catch {
+                return null;
+            }
+        }, [vault, shareId, shareToken]);
 
         const highlightClass = resolvedTheme === "dark"
             ? "[&_.hljs-comment]:text-zinc-500 [&_.hljs-quote]:text-zinc-500 [&_.hljs-keyword]:text-sky-300 [&_.hljs-selector-tag]:text-sky-300 [&_.hljs-literal]:text-sky-300 [&_.hljs-title]:text-emerald-300 [&_.hljs-section]:text-emerald-300 [&_.hljs-name]:text-emerald-300 [&_.hljs-string]:text-amber-300 [&_.hljs-attr]:text-amber-300 [&_.hljs-template-tag]:text-amber-300 [&_.hljs-number]:text-fuchsia-300 [&_.hljs-built_in]:text-violet-300 [&_.hljs-type]:text-violet-300"
@@ -1588,6 +1696,28 @@ export const MarkdownEditor = forwardRef<MarkdownEditorRef, MarkdownEditorProps>
 
         const previewComponents = useMemo<Components>(() => {
             return {
+                div: ({ node: _node, ...props }) => {
+                    const record = props as Record<string, unknown>;
+                    const target = record["data-excalidraw-embed"] ?? record.dataExcalidrawEmbed;
+                    if (typeof target === "string" && target) {
+                        return (
+                            <Suspense
+                                fallback={
+                                    <div className="my-4 flex min-h-[200px] items-center justify-center rounded-lg border border-border/60 bg-muted/20 text-xs text-muted-foreground">
+                                        正在加载绘图…
+                                    </div>
+                                }
+                            >
+                                <ExcalidrawEmbed
+                                    target={target}
+                                    loadContent={loadExcalidrawEmbedContent}
+                                    resolveFileUrl={resolveExcalidrawFileUrl}
+                                />
+                            </Suspense>
+                        );
+                    }
+                    return <div {...props} />;
+                },
                 a: ({ node: _node, href, children, className, ...props }) => {
                     const hasChildren = children != null && children !== false;
                     let displayChildren = children;
@@ -1643,7 +1773,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorRef, MarkdownEditorProps>
                     );
                 },
             };
-        }, [vault, onWikiLinkClick, notePath]);
+        }, [vault, onWikiLinkClick, notePath, resolveExcalidrawFileUrl, loadExcalidrawEmbedContent]);
 
         useImperativeHandle(
             ref,
@@ -1657,6 +1787,34 @@ export const MarkdownEditor = forwardRef<MarkdownEditorRef, MarkdownEditorProps>
         );
 
         if (mode === "preview") {
+            // `.excalidraw.md` is a normal markdown note on disk, but its
+            // reading view is a canvas. Swap only the preview; edit mode keeps
+            // the raw markdown so the drawing can still be repaired/edited.
+            if (isExcalidrawPath(notePath)) {
+                return (
+                    <div
+                        className={cn("markdown-preview", autoHeight ? "" : "h-full overflow-hidden")}
+                        onClick={handlePreviewClick}
+                    >
+                        <Suspense
+                            fallback={
+                                <div className="flex h-full min-h-[480px] items-center justify-center text-sm text-muted-foreground">
+                                    <span className="animate-pulse">正在加载 Excalidraw 绘图…</span>
+                                </div>
+                            }
+                        >
+                            <ExcalidrawViewer
+                                key={`${notePath ?? ""}:${value.length}`}
+                                content={value}
+                                notePath={notePath}
+                                resolveFileUrl={resolveExcalidrawFileUrl}
+                                autoHeight={autoHeight}
+                            />
+                        </Suspense>
+                    </div>
+                );
+            }
+
             const hasProperties = Object.keys(properties).length > 0;
 
             return (

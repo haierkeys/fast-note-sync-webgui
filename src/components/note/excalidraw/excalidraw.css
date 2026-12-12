@@ -1,0 +1,60 @@
+.fns-excalidraw {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 520px;
+    overflow: hidden;
+    border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+    border-radius: 12px;
+    background: var(--card, #ffffff);
+}
+
+/* Share page / auto-height preview: the parent has no height, so use a
+   viewport-based height that still leaves room for the page header. */
+.fns-excalidraw--auto {
+    height: min(78vh, 900px);
+}
+
+/* Inline wiki embeds and ```excalidraw blocks are part of a longer note, so
+   keep them shorter than a dedicated drawing page. */
+.fns-excalidraw--inline {
+    height: min(55vh, 520px);
+    min-height: 320px;
+}
+
+.fns-excalidraw__bar {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    padding: 4px 10px 4px 14px;
+    border-bottom: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+    background: var(--card, #ffffff);
+}
+
+.fns-excalidraw__canvas {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.fns-excalidraw__canvas > .excalidraw {
+    position: absolute;
+    inset: 0;
+}
+
+.fns-excalidraw__error {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: 100%;
+    min-height: 320px;
+    padding: 32px;
+    text-align: center;
+    color: var(--muted-foreground, #6b7280);
+}
