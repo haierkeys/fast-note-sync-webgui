@@ -33,6 +33,12 @@ import { buildApiHeaders } from "@/lib/utils/api-headers";
 import { getBrowserLang } from "@/i18n/utils";
 import env from "@/env.ts";
 import { createHeadingIdGenerator, createHeadingSlug } from "./heading-id";
+import {
+    EXCALIDRAW_PRIVATE_ASSET_PATHS,
+    EXCALIDRAW_SHARE_ASSET_PATHS,
+    MAX_EXCALIDRAW_NOTE_CHARS,
+    isAllowedExcalidrawAssetUrl,
+} from "./excalidraw/excalidraw-url";
 
 // Excalidraw is a large dependency; keep it out of the main editor chunk and
 // only download it when a drawing is opened.
@@ -1491,10 +1497,21 @@ export const MarkdownEditor = forwardRef<MarkdownEditorRef, MarkdownEditorProps>
         // builders already encode the auth token (private) or share token
         // (shared page), matching the existing image rewriters.
         const resolveExcalidrawFileUrl = useCallback((path: string) => {
-            // Shared notes rewrite Embedded Files to authorized share URLs.
-            if (/^(https?:)?\/\//i.test(path) || path.startsWith("/") || path.startsWith("data:")) {
-                return path;
-            }
+            if (!path) return null;
+
+            // Only same-origin, authorized file URLs may be fetched directly.
+            // Anything else (external http(s), //host, data: outside limits) is
+            // rejected so a malicious drawing cannot probe internal services or
+            // leak the viewer's IP.
+            const allowedPaths = shareId && shareToken
+                ? EXCALIDRAW_SHARE_ASSET_PATHS
+                : EXCALIDRAW_PRIVATE_ASSET_PATHS;
+            if (isAllowedExcalidrawAssetUrl(path, allowedPaths)) return path;
+
+            // Block all other absolute/protocol-relative/data URLs. Only plain
+            // relative vault paths fall through to the authorized API builder.
+            if (/^([a-z][a-z0-9+.-]*:|\/\/|\/|\\)/i.test(path)) return null;
+
             const resolvedPath = fileLinks[path] || path;
             if (shareId && shareToken) {
                 return buildShareFileApiUrl(shareId, shareToken, resolvedPath, password);
@@ -1555,7 +1572,9 @@ export const MarkdownEditor = forwardRef<MarkdownEditorRef, MarkdownEditorProps>
                 if (!noteRes.ok) return null;
 
                 const noteData = await noteRes.json() as { data?: { content?: string } };
-                return typeof noteData.data?.content === "string" ? noteData.data.content : null;
+                const content = noteData.data?.content;
+                if (typeof content !== "string" || content.length > MAX_EXCALIDRAW_NOTE_CHARS) return null;
+                return content;
             } catch {
                 return null;
             }

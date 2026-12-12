@@ -1,4 +1,5 @@
 import { decompressFromBase64 } from "lz-string";
+import { MAX_EXCALIDRAW_NOTE_CHARS, MAX_INLINE_DATA_URL_CHARS } from "./excalidraw-url";
 
 /**
  * Minimal Excalidraw scene shape used by the read-only viewer.
@@ -34,8 +35,14 @@ export interface HydrateEmbeddedFilesOptions {
     maxBytes?: number;
 }
 
-const MAX_ELEMENTS = 50_000;
-const MAX_EMBEDDED_FILES = 1_000;
+const MAX_ELEMENTS = 10_000;
+const MAX_EMBEDDED_FILES = 200;
+const MAX_FILES = 200;
+const MAX_COMPRESSED_CHARS = 4 * 1024 * 1024;
+const MAX_DECOMPRESSED_CHARS = 20 * 1024 * 1024;
+const MAX_JSON_CHARS = 20 * 1024 * 1024;
+const MAX_TOTAL_EMBEDDED_BYTES = 50 * 1024 * 1024;
+const MAX_CONCURRENT_FILE_FETCHES = 4;
 const DEFAULT_MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 const IMAGE_FILE_RE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
@@ -72,7 +79,7 @@ export function isExcalidrawPath(path?: string): boolean {
  * Returns null when the content does not contain a drawing scene.
  */
 export function parseExcalidrawNote(source: string): ParsedExcalidrawNote | null {
-    if (!source) return null;
+    if (!source || source.length > MAX_EXCALIDRAW_NOTE_CHARS) return null;
     const normalized = source.replace(/\r\n?/g, "\n");
 
     // Plain `.excalidraw` file: the whole document is a scene.
@@ -114,22 +121,46 @@ export async function hydrateEmbeddedFiles(
     options: HydrateEmbeddedFilesOptions = {},
 ): Promise<ExcalidrawFileData[]> {
     const maxBytes = options.maxBytes ?? DEFAULT_MAX_FILE_BYTES;
-    const jobs: Promise<ExcalidrawFileData | null>[] = [];
+    const jobs: Array<() => Promise<ExcalidrawFileData | null>> = [];
 
     for (const [id, path] of Object.entries(embeddedFiles)) {
         if (scene.files[id]?.dataURL) continue;
         const url = resolveUrl(path);
         if (!url) continue;
-        jobs.push(loadFileData(id, path, url, maxBytes, options.signal));
+        jobs.push(() => loadFileData(id, path, url, maxBytes, options.signal));
     }
 
     if (jobs.length === 0) return [];
 
-    const settled = await Promise.allSettled(jobs);
     const files: ExcalidrawFileData[] = [];
-    for (const result of settled) {
-        if (result.status === "fulfilled" && result.value) files.push(result.value);
-    }
+    let index = 0;
+    let totalBytes = 0;
+    let stopped = false;
+
+    const worker = async () => {
+        while (!stopped) {
+            const current = index++;
+            if (current >= jobs.length) return;
+
+            const file = await jobs[current]();
+            if (!file) continue;
+
+            totalBytes += file.dataURL.length;
+            if (totalBytes > MAX_TOTAL_EMBEDDED_BYTES) {
+                stopped = true;
+                return;
+            }
+            files.push(file);
+        }
+    };
+
+    await Promise.all(
+        Array.from(
+            { length: Math.min(MAX_CONCURRENT_FILE_FETCHES, jobs.length) },
+            () => worker(),
+        ),
+    );
+
     return files;
 }
 
@@ -137,6 +168,7 @@ function findDrawingFence(text: string): { lang: string; body: string } | null {
     for (const match of text.matchAll(DRAWING_FENCE_RE)) {
         const lang = match[1].toLowerCase();
         const body = match[2];
+        if (body.length > (lang === "compressed-json" ? MAX_COMPRESSED_CHARS : MAX_JSON_CHARS)) continue;
         if (lang === "compressed-json") return { lang, body };
         // A plain json fence must actually contain an Excalidraw scene;
         // otherwise it may just be a code sample in the note.
@@ -150,9 +182,12 @@ function decompressCompressedJson(body: string): string | null {
         // The plugin chunks the base64 payload with blank lines every 256
         // characters, so all whitespace must be removed before decoding.
         const cleaned = body.replace(/\s+/g, "");
-        if (!cleaned) return null;
+        if (!cleaned || cleaned.length > MAX_COMPRESSED_CHARS) return null;
         const result = decompressFromBase64(cleaned);
-        return typeof result === "string" && result.length > 0 ? result : null;
+        if (typeof result !== "string" || result.length === 0 || result.length > MAX_DECOMPRESSED_CHARS) {
+            return null;
+        }
+        return result;
     } catch {
         return null;
     }
@@ -160,7 +195,7 @@ function decompressCompressedJson(body: string): string | null {
 
 function parseScene(text: string): ExcalidrawScene | null {
     const trimmed = text.trim();
-    if (!trimmed.startsWith("{")) return null;
+    if (!trimmed.startsWith("{") || trimmed.length > MAX_JSON_CHARS) return null;
 
     let raw: Record<string, unknown>;
     try {
@@ -173,11 +208,13 @@ function parseScene(text: string): ExcalidrawScene | null {
 
     if (raw.type !== "excalidraw" || !Array.isArray(raw.elements)) return null;
 
+    const rawElements = raw.elements.slice(0, MAX_ELEMENTS);
+
     return {
         type: "excalidraw",
         version: typeof raw.version === "number" ? raw.version : 2,
         source: typeof raw.source === "string" ? raw.source : "fast-note-sync",
-        elements: raw.elements.filter(isElement).slice(0, MAX_ELEMENTS),
+        elements: rawElements.filter(isElement),
         appState: sanitizeAppState(raw.appState),
         files: sanitizeFiles(raw.files),
     };
@@ -214,13 +251,18 @@ function sanitizeAppState(value: unknown): Record<string, unknown> {
 }
 
 function sanitizeFiles(value: unknown): Record<string, ExcalidrawFileData> {
-    const files: Record<string, ExcalidrawFileData> = {};
+    const files: Record<string, ExcalidrawFileData> = Object.create(null) as Record<string, ExcalidrawFileData>;
     if (!value || typeof value !== "object" || Array.isArray(value)) return files;
 
-    for (const [id, rawFile] of Object.entries(value as Record<string, unknown>)) {
+    const ids = Object.keys(value as Record<string, unknown>).slice(0, MAX_FILES);
+    for (const id of ids) {
+        if (id === "__proto__" || id === "constructor" || id === "prototype") continue;
+
+        const rawFile = (value as Record<string, unknown>)[id];
         if (!rawFile || typeof rawFile !== "object" || Array.isArray(rawFile)) continue;
         const file = rawFile as Record<string, unknown>;
         if (typeof file.dataURL !== "string" || !file.dataURL.startsWith("data:")) continue;
+        if (file.dataURL.length > MAX_INLINE_DATA_URL_CHARS) continue;
 
         files[id] = {
             id,
@@ -239,7 +281,8 @@ function parseEmbeddedFiles(markdown: string): Record<string, string> {
     if (!heading) return {};
 
     const section = sliceSection(markdown, (heading.index ?? 0) + heading[0].length);
-    const embedded: Record<string, string> = {};
+    const embedded: Record<string, string> = Object.create(null) as Record<string, string>;
+    let count = 0;
 
     for (const line of section.split("\n")) {
         const match = line.match(EMBEDDED_FILE_LINE_RE);
@@ -251,7 +294,8 @@ function parseEmbeddedFiles(markdown: string): Record<string, string> {
         if (!isDirectFileUrl(target) && !IMAGE_FILE_RE.test(target)) continue;
 
         embedded[id] = target;
-        if (Object.keys(embedded).length >= MAX_EMBEDDED_FILES) break;
+        count++;
+        if (count >= MAX_EMBEDDED_FILES) break;
     }
 
     return embedded;
@@ -286,6 +330,7 @@ function normalizeEmbeddedTarget(value: string): string | null {
     // Drop the optional Excalidraw color map after a URL.
     const raw = value.trim().replace(/\s+\{.*$/, "");
     if (!raw) return null;
+    if (raw.startsWith("data:") && raw.length > MAX_INLINE_DATA_URL_CHARS) return null;
     if (isDirectFileUrl(raw)) return raw;
     return null;
 }
@@ -350,8 +395,14 @@ async function loadFileData(
     signal?: AbortSignal,
 ): Promise<ExcalidrawFileData | null> {
     try {
-        const response = await fetch(url, { cache: "force-cache", signal });
+        const response = await fetch(url, { cache: "no-store", signal });
         if (!response.ok) return null;
+
+        const contentLength = response.headers.get("content-length");
+        if (contentLength) {
+            const length = Number(contentLength);
+            if (Number.isFinite(length) && length > maxBytes) return null;
+        }
 
         const blob = await response.blob();
         if (blob.size === 0 || blob.size > maxBytes) return null;

@@ -6,6 +6,7 @@ import { useTheme } from "@/components/context/theme-context";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { hydrateEmbeddedFiles, parseExcalidrawNote } from "./excalidraw-scene";
+import { isSafeExternalLink } from "./excalidraw-url";
 import "./excalidraw-assets";
 import "@excalidraw/excalidraw/index.css";
 import "./excalidraw.css";
@@ -121,14 +122,6 @@ export default function ExcalidrawViewer({
                     <p className="max-w-md break-all text-xs">
                         {notePath || "该文件不包含可识别的 Excalidraw 场景。"}
                     </p>
-                    <details className="mt-2 w-full max-w-2xl text-left">
-                        <summary className="cursor-pointer select-none text-xs text-muted-foreground hover:text-foreground">
-                            查看原始内容片段
-                        </summary>
-                        <pre className="mt-2 max-h-64 overflow-auto rounded-md bg-muted p-3 text-left font-mono text-[11px] whitespace-pre-wrap">
-                            {content.slice(0, 4000)}
-                        </pre>
-                    </details>
                 </div>
             </div>
         );
@@ -202,6 +195,7 @@ export default function ExcalidrawViewer({
                     onLinkOpen={(element, event) => {
                         if (!element.link) return;
                         event.preventDefault();
+                        if (!isSafeExternalLink(element.link)) return;
                         window.open(element.link, "_blank", "noopener,noreferrer");
                     }}
                 />

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import ExcalidrawViewer from "./excalidraw-viewer";
+import { MAX_EXCALIDRAW_NOTE_CHARS } from "./excalidraw-url";
 
 interface ExcalidrawEmbedProps {
     /** The wiki-link target, e.g. "Drawing.excalidraw" or "folder/Drawing". */
@@ -55,9 +56,15 @@ export default function ExcalidrawEmbed({ target, loadContent, resolveFileUrl }:
                 const url = resolveFileUrl(candidate);
                 if (!url) continue;
                 try {
-                    const response = await fetch(url, { cache: "force-cache" });
+                    const response = await fetch(url, { cache: "no-store" });
                     if (!response.ok) continue;
+                    const contentLength = response.headers.get("content-length");
+                    if (contentLength) {
+                        const length = Number(contentLength);
+                        if (Number.isFinite(length) && length > MAX_EXCALIDRAW_NOTE_CHARS) continue;
+                    }
                     const text = await response.text();
+                    if (text.length > MAX_EXCALIDRAW_NOTE_CHARS) continue;
                     if (!cancelled) setContent(text);
                     return;
                 } catch {

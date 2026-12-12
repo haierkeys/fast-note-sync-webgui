@@ -1,6 +1,7 @@
 import { compressToBase64 } from "lz-string";
 import { describe, expect, it } from "vitest";
 import { hydrateEmbeddedFiles, isExcalidrawPath, parseExcalidrawNote } from "./excalidraw-scene";
+import { MAX_EXCALIDRAW_NOTE_CHARS } from "./excalidraw-url";
 
 function scene(elements: unknown[], files: Record<string, unknown> = {}) {
     return {
@@ -97,6 +98,18 @@ describe("parseExcalidrawNote", () => {
 
     it("returns null for content without a drawing", () => {
         expect(parseExcalidrawNote("# Just a note\n\nhello")).toBeNull();
+    });
+
+    it("rejects notes above the size limit", () => {
+        expect(parseExcalidrawNote("x".repeat(MAX_EXCALIDRAW_NOTE_CHARS + 1))).toBeNull();
+    });
+
+    it("ignores dangerous file keys", () => {
+        const raw = `{"type":"excalidraw","version":2,"elements":[],"appState":{},"files":{"__proto__":{"dataURL":"data:image/png;base64,AA"},"ok":{"dataURL":"data:image/png;base64,BB"}}}`;
+        const parsed = parseExcalidrawNote(raw);
+
+        expect(parsed?.scene.files.ok).toBeTruthy();
+        expect(Object.keys(parsed?.scene.files ?? {})).not.toContain("__proto__");
     });
 });
 
