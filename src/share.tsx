@@ -1,5 +1,6 @@
 import "@/i18n/translations";
 import "@/app/globals.css";
+import "@/components/note/excalidraw/excalidraw-assets";
 
 import { ConfirmDialogProvider } from "@/components/context/confirm-dialog-context";
 import { ThemeProvider } from "@/components/context/theme-context";

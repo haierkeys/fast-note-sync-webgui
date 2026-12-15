@@ -59,6 +59,20 @@ describe("transformObsidianSyntax", () => {
 
         expect(transformed).toBe(content);
     });
+
+    it("turns Excalidraw wiki embeds into a canvas placeholder", async () => {
+        const { transformObsidianSyntax } = await loadTransform();
+
+        const transformed = transformObsidianSyntax(
+            `![[Drawings/Hello.excalidraw]]`,
+            "Work",
+            {},
+            "token-abc"
+        );
+
+        expect(transformed).toContain(`class="excalidraw-embed"`);
+        expect(transformed).toContain(`data-excalidraw-embed="Drawings/Hello.excalidraw"`);
+    });
 });
 
 describe("parseFrontmatter", () => {

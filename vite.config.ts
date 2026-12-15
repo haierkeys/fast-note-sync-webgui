@@ -1,12 +1,29 @@
 import { compression } from 'vite-plugin-compression2';
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+import { cpSync, existsSync } from "node:fs";
 import path from "path";
+
+// Excalidraw fetches canvas fonts from EXCALIDRAW_ASSET_PATH. Copy the bundled
+// fonts into the build output so self-hosted installs never depend on a CDN.
+function excalidrawFonts(): Plugin {
+  return {
+    name: "fns-excalidraw-fonts",
+    configResolved(config) {
+      const source = path.resolve(__dirname, "node_modules/@excalidraw/excalidraw/dist/prod/fonts");
+      if (!existsSync(source)) return;
+      // The service serves /static/** from its embedded frontend, so put the
+      // fonts there instead of a new top-level /fonts route.
+      cpSync(source, path.resolve(config.publicDir, "static/fonts"), { recursive: true });
+    },
+  };
+}
 
 
 export default defineConfig({
   plugins: [
     react(),
+    excalidrawFonts(),
     compression({
       algorithms: ['gzip'],
       exclude: [/\.(br)$/, /\.(gz)$/],
