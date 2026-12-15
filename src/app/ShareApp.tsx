@@ -97,7 +97,7 @@ export function ShareApp() {
         const pathname = window.location.pathname;
         const search = window.location.search.substring(1); // Remove leading '?'
         let id: string | null = null;
-        let token: string | null = null;
+        let token: string | null;
 
         // 优先从路径段解析: /share.html/id/token 或 /share/id/token
         const pathParts = pathname.split('/').filter(Boolean);

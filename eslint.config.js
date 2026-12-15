@@ -32,7 +32,9 @@ export default [
         rules: {
             ...js.configs.recommended.rules,
             ...tsPlugin.configs.recommended.rules,
-            ...reactHooks.configs.recommended.rules,
+            // Classic React Hooks rules only (project does not use React Compiler) / 仅启用经典 React Hooks 规则（项目未启用 React Compiler）
+            'react-hooks/rules-of-hooks': 'error',
+            'react-hooks/exhaustive-deps': 'warn',
             'react-refresh/only-export-components': [
                 'warn',
                 { 
@@ -41,6 +43,7 @@ export default [
                         'useAuth', 
                         'useConfirmDialog', 
                         'useTheme',
+                        'useToc',
                         'parseFrontmatter',
                         'transformObsidianSyntax',
                         'ParsedFrontmatter',

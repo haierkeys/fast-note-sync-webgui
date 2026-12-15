@@ -64,7 +64,7 @@ async function pasteTextToElement(
   if (!targetElement) return;
 
   // 找到实际的可编辑元素
-  let editableElement: HTMLElement | null = null;
+  let editableElement: HTMLElement | null;
 
   if (targetElement.tagName === "INPUT" || targetElement.tagName === "TEXTAREA") {
     editableElement = targetElement;
