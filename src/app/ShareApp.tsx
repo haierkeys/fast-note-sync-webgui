@@ -451,6 +451,7 @@ export function ShareApp() {
                                                 <DropdownMenuItem onClick={() => changeLang("zh-TW", "share-lang")}>🇭🇰 繁體中文</DropdownMenuItem>
                                                 <DropdownMenuItem onClick={() => changeLang("ja", "share-lang")}>🇯🇵 日本語</DropdownMenuItem>
                                                 <DropdownMenuItem onClick={() => changeLang("ko", "share-lang")}>🇰🇷 한국어</DropdownMenuItem>
+                                                <DropdownMenuItem onClick={() => changeLang("ru", "share-lang")}>🇷🇺 Русский</DropdownMenuItem>
                                             </DropdownMenuSubContent>
                                         </DropdownMenuSub>
                                     </DropdownMenuContent>
