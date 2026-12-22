@@ -798,6 +798,25 @@ export function NoteList({ vault, vaults, onVaultChange, onSelectNote, onCreateN
      * 处理附件点击 (预览或下载) / Handle attachment click (preview or download)
      */
     const handleFileClick = (file: FileDTO) => {
+        // 活跃库的 .canvas 文件交给 NoteManager 用 CanvasViewer 打开，不走附件文本预览；
+        // 回收站仍沿用带 isRecycle=1 的附件流程，避免误打开同名活跃文件
+        // Open active-vault .canvas files in CanvasViewer via NoteManager instead of text preview;
+        // recycle bin keeps the existing attachment flow with isRecycle=1 to avoid opening an active file with the same path
+        if (!isRecycle && file.path.toLowerCase().endsWith(".canvas")) {
+            onSelectNote({
+                id: 0,
+                action: "",
+                path: file.path,
+                pathHash: file.pathHash,
+                ctime: file.ctime,
+                mtime: file.mtime,
+                updatedTimestamp: file.mtime,
+                updatedAt: "",
+                createdAt: "",
+                version: 0,
+            }, true);
+            return;
+        }
         let url = getRawFileUrl(vault, file.path, file.pathHash?.toString());
         if (isRecycle) {
             url += (url.includes("?") ? "&" : "?") + "isRecycle=1";
