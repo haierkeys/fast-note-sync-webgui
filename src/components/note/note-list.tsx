@@ -325,6 +325,13 @@ export function NoteList({ vault, vaults, onVaultChange, onSelectNote, onCreateN
     const [previewFile, setPreviewFile] = useState<FileDTO | null>(null);
     const [previewUrl, setPreviewUrl] = useState<string>("");
 
+    // 切换笔记库时关闭仍打开的附件预览，避免继续显示上一个库的文件
+    // Close any open attachment preview when switching vaults
+    useEffect(() => {
+        setPreviewFile(null);
+        setPreviewUrl("");
+    }, [vault]);
+
     const [sortBy, setSortBy] = useState<SortBy>("mtime");
     const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
     const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
