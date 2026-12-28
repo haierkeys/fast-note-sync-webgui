@@ -50,6 +50,7 @@ export function LanguageSwitcher({ className, showText = false, storageKey = "la
                 <DropdownMenuItem onClick={() => handleSwitch("zh-TW")}>🇭🇰 繁體中文</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => handleSwitch("ja")}>🇯🇵 日本語</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => handleSwitch("ko")}>🇰🇷 한국어</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleSwitch("ru")}>🇷🇺 Русский</DropdownMenuItem>
                 {/*
                 <DropdownMenuItem onClick={() => changeLang("fr")}>🇫🇷 Français</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => changeLang("de")}>🇩🇪 Deutsch</DropdownMenuItem>
