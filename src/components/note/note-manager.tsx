@@ -460,12 +460,13 @@ export function NoteManager({
                         />
                         <div className="min-w-0 flex-1">
                             {selectedNote ? (
-                                selectedNote.path?.endsWith(".canvas") ? (
+                                selectedNote.path?.toLowerCase().endsWith(".canvas") ? (
                                     <CanvasViewer
                                         vault={vault}
                                         note={selectedNote}
                                         onBack={handleWorkspaceBack}
                                         onWikiLinkClick={handleWikiLinkClick}
+                                        isRecycle={isRecycle}
                                     />
                                 ) : (
                                     <TocProvider>
@@ -507,12 +508,13 @@ export function NoteManager({
             {/* editor 视图时渲染 NoteEditor 或 CanvasViewer */}
             {/* Render NoteEditor or CanvasViewer only in editor view */}
             {view === "editor" && (
-                selectedNote?.path?.endsWith(".canvas") ? (
+                selectedNote?.path?.toLowerCase().endsWith(".canvas") ? (
                     <CanvasViewer
                         vault={vault}
                         note={selectedNote}
                         onBack={handleBack}
                         onWikiLinkClick={handleWikiLinkClick}
+                        isRecycle={isRecycle}
                     />
                 ) : (
                     <TocProvider>
