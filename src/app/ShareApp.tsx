@@ -463,7 +463,7 @@ export function ShareApp() {
 
                 {/* 内容区域 */}
                 <main className="flex-1 overflow-visible p-4 sm:p-6 lg:p-8">
-                    <div className={cn("mx-auto flex flex-col lg:flex-row items-start gap-4 overflow-visible transition-all duration-300", isFullWidth ? "max-w-none" : "max-w-5xl")}>
+                    <div className={cn("mx-auto flex flex-col lg:flex-row lg:items-start gap-4 overflow-visible transition-all duration-300", isFullWidth ? "max-w-none" : "max-w-5xl")}>
                         <div className="flex-1 min-w-0 overflow-visible rounded-2xl border bg-card shadow-sm">
                             <MarkdownEditor
                                 value={note.content}
