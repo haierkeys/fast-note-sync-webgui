@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { useTranslation } from "react-i18next";
 import { File } from "@/lib/types/file";
 import { buildApiHeaders } from "@/lib/utils/api-headers";
+import { decodeTextPreviewBuffer, MAX_TEXT_PREVIEW_BYTES } from "@/lib/utils/file-preview";
 
 
 interface FilePreviewProps {
@@ -21,6 +22,60 @@ interface PreviewSize {
 
 const HTML_EXTENSIONS = ["htm", "html"];
 const TEXT_EXTENSIONS = ["txt", "md", "csv", "log", "xml", "yaml", "yml", "ini", "js", "ts", "jsx", "tsx", "py", "sh", "bat", "go", "css", "json", "c", "cpp", "rs", "php"];
+
+type TextPreviewError = "too_large" | "binary" | "error";
+
+async function readResponseUpTo(
+    response: Response,
+    maxBytes: number,
+    contentLength: number | null,
+    signal: AbortSignal
+): Promise<ArrayBuffer | null> {
+    if (response.body && typeof response.body.getReader === "function") {
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let totalBytes = 0;
+
+        try {
+            while (!signal.aborted) {
+                const { done, value } = await reader.read();
+                if (done || signal.aborted) break;
+                if (!value) continue;
+
+                totalBytes += value.byteLength;
+                if (totalBytes > maxBytes) {
+                    await reader.cancel().catch(() => undefined);
+                    return null;
+                }
+                chunks.push(value);
+            }
+        } finally {
+            reader.releaseLock?.();
+        }
+
+        if (signal.aborted) return null;
+        const merged = new Uint8Array(totalBytes);
+        let offset = 0;
+        for (const chunk of chunks) {
+            merged.set(chunk, offset);
+            offset += chunk.byteLength;
+        }
+        return merged.buffer;
+    }
+
+    // 无流可逐段中止时，只在响应头明确给出且不超限的长度下读取，避免无界整包读入内存
+    if (contentLength === null) {
+        if (response.body && typeof response.body.cancel === "function") {
+            await response.body.cancel().catch(() => undefined);
+        }
+        throw new Error("Cannot bound text preview without a stream or content length");
+    }
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength > maxBytes) {
+        return null;
+    }
+    return buffer;
+}
 
 export function FilePreview({ file, url, onClose, variant = "floating" }: FilePreviewProps) {
     const { t } = useTranslation();
@@ -42,7 +97,7 @@ export function FilePreview({ file, url, onClose, variant = "floating" }: FilePr
     const [isLoading, setIsLoading] = useState(hasLoadablePreview);
     const [previewSize, setPreviewSize] = useState<PreviewSize | null>(null);
     const [textContent, setTextContent] = useState("");
-    const [textLoadFailed, setTextLoadFailed] = useState(false);
+    const [textError, setTextError] = useState<TextPreviewError | null>(null);
 
     // 只有实际嵌入的媒体会触发加载事件，其他类型直接显示文件操作。
     useEffect(() => {
@@ -52,40 +107,79 @@ export function FilePreview({ file, url, onClose, variant = "floating" }: FilePr
     useEffect(() => {
         if (!isText) {
             setTextContent("");
-            setTextLoadFailed(false);
+            setTextError(null);
+            return;
+        }
+
+        if (file.size > MAX_TEXT_PREVIEW_BYTES) {
+            setTextContent("");
+            setTextError("too_large");
+            setIsLoading(false);
             return;
         }
 
         const controller = new AbortController();
         setTextContent("");
-        setTextLoadFailed(false);
+        setTextError(null);
+        setIsLoading(true);
 
-        fetch(url, {
-            cache: "no-store",
-            signal: controller.signal,
-            headers: buildApiHeaders({
-                token: localStorage.getItem("token"),
-                includeContentType: false,
-                includeDomain: false,
-                includeLang: false,
-            }),
-        })
-            .then(response => {
+        const loadText = async () => {
+            try {
+                const response = await fetch(url, {
+                    cache: "no-store",
+                    signal: controller.signal,
+                    headers: buildApiHeaders({
+                        token: localStorage.getItem("token"),
+                        includeContentType: false,
+                        includeDomain: false,
+                        includeLang: false,
+                    }),
+                });
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                return response.text();
-            })
-            .then(content => {
-                if (!controller.signal.aborted) setTextContent(content);
-            })
-            .catch(() => {
-                if (!controller.signal.aborted) setTextLoadFailed(true);
-            })
-            .finally(() => {
-                if (!controller.signal.aborted) setIsLoading(false);
-            });
+
+                const contentLengthHeader = response.headers?.get?.("content-length");
+                const parsedLength = contentLengthHeader ? Number(contentLengthHeader) : NaN;
+                const contentLength = Number.isFinite(parsedLength) && parsedLength >= 0 ? parsedLength : null;
+
+                if (contentLength !== null && contentLength > MAX_TEXT_PREVIEW_BYTES) {
+                    if (response.body && typeof response.body.cancel === "function") {
+                        await response.body.cancel().catch(() => undefined);
+                    }
+                    if (!controller.signal.aborted) setTextError("too_large");
+                    return;
+                }
+
+                const buffer = await readResponseUpTo(response, MAX_TEXT_PREVIEW_BYTES, contentLength, controller.signal);
+                if (controller.signal.aborted) return;
+
+                if (buffer === null) {
+                    setTextError("too_large");
+                    return;
+                }
+
+                const decoded = decodeTextPreviewBuffer(buffer, MAX_TEXT_PREVIEW_BYTES);
+                if (decoded.ok) {
+                    setTextContent(decoded.text);
+                    setTextError(null);
+                } else {
+                    setTextError(decoded.reason);
+                }
+            } catch (error) {
+                if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+                    return;
+                }
+                setTextError("error");
+            } finally {
+                if (!controller.signal.aborted) {
+                    setIsLoading(false);
+                }
+            }
+        };
+
+        void loadText();
 
         return () => controller.abort();
-    }, [isText, url]);
+    }, [isText, url, file.size]);
 
     // 加载记忆的音量
     useEffect(() => {
@@ -103,6 +197,14 @@ export function FilePreview({ file, url, onClose, variant = "floating" }: FilePr
     const handleLoaded = () => {
         setIsLoading(false);
     };
+
+    const textErrorMessage = textError === "too_large"
+        ? t("ui.file.textTooLarge")
+        : textError === "binary"
+            ? t("ui.file.binaryPreviewFallback")
+            : textError === "error"
+                ? t("ui.file.previewLoadError")
+                : t("ui.file.unsupportedPreview");
 
     const handleResizeStart = (event: React.PointerEvent<HTMLDivElement>) => {
         if (event.pointerType !== "mouse" || !previewRef.current) return;
@@ -267,18 +369,18 @@ export function FilePreview({ file, url, onClose, variant = "floating" }: FilePr
                             onLoad={handleLoaded}
                         />
                     )}
-                    {isText && !textLoadFailed && (
+                    {isText && !textError && (
                         <pre className="max-h-[70vh] min-h-80 w-full overflow-auto rounded-lg border bg-background p-4 text-left font-mono text-xs leading-5 whitespace-pre-wrap break-words">
                             {textContent}
                         </pre>
                     )}
-                    {(!isImage && !isAudio && !isVideo && !isPdf && !isHtml && (!isText || textLoadFailed)) && (
+                    {(!isImage && !isAudio && !isVideo && !isPdf && !isHtml && (!isText || textError)) && (
                         <div className="flex flex-col items-center gap-4 py-6">
                             <div className="w-20 h-20 rounded-2xl bg-primary/5 flex items-center justify-center text-primary/60 border border-primary/10">
                                 {isPdf ? <FileText className="w-10 h-10" /> : isCode ? <FileCode className="w-10 h-10" /> : <Paperclip className="w-10 h-10" />}
                             </div>
                             <div className="text-center">
-                                <p className="text-sm text-muted-foreground">{t("ui.file.unsupportedPreview")}</p>
+                                <p className="text-sm text-muted-foreground">{textErrorMessage}</p>
                                 <Button
                                     variant="link"
                                     className="text-primary mt-1 h-auto p-0"
