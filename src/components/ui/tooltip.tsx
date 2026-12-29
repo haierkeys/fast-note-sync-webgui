@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useId, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
@@ -39,6 +39,7 @@ export function Tooltip({
   triggerClassName,
 }: TooltipProps) {
   const [isVisible, setIsVisible] = useState(false)
+  const tooltipId = useId()
   const timerRef = useRef<number | null>(null)
   const triggerRef = useRef<HTMLDivElement>(null)
   const tooltipRef = useRef<HTMLDivElement>(null)
@@ -46,8 +47,10 @@ export function Tooltip({
   const [effectiveSide, setEffectiveSide] = useState<TooltipSide>(side)
 
   // 计算提示框位置
-  useEffect(() => {
-    if (isVisible && triggerRef.current) {
+  useLayoutEffect(() => {
+    if (!isVisible || disabled) return
+    const updatePosition = () => {
+      if (!triggerRef.current || !tooltipRef.current) return
       const rect = triggerRef.current.getBoundingClientRect()
       const offset = 8 // 提示框与触发元素的距离
 
@@ -86,17 +89,11 @@ export function Tooltip({
 
       // 计算对齐方式
       if (currentSide === "top" || currentSide === "bottom") {
-        switch (align) {
-          case "start":
-            left = rect.left
-            break
-          case "center":
-            left = rect.left + rect.width / 2
-            break
-          case "end":
-            left = rect.right
-            break
-        }
+        const width = tooltipRef.current.offsetWidth
+        const preferred = align === "start" ? rect.left
+          : align === "end" ? rect.right - width
+          : rect.left + (rect.width - width) / 2
+        left = Math.max(12, Math.min(preferred, window.innerWidth - width - 12))
       } else {
         switch (align) {
           case "start":
@@ -113,18 +110,22 @@ export function Tooltip({
 
       setPosition({ top, left })
     }
-  }, [isVisible, side, align])
+    updatePosition()
+    window.addEventListener("resize", updatePosition)
+    return () => window.removeEventListener("resize", updatePosition)
+  }, [isVisible, disabled, side, align, content])
 
-  const handleMouseEnter = () => {
-    if (disabled) return
+  const show = () => {
+    if (disabled || isVisible || timerRef.current !== null) return
 
     timerRef.current = window.setTimeout(() => {
+      timerRef.current = null
       setIsVisible(true)
     }, delay)
   }
 
-  const handleMouseLeave = () => {
-    if (timerRef.current) {
+  const hide = () => {
+    if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current)
       timerRef.current = null
     }
@@ -133,18 +134,20 @@ export function Tooltip({
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
-      setIsVisible(false)
+      hide()
     }
   }
 
-  // 清理定时器
+  // 禁用或卸载后，不再响应之前的延迟显示。
   useEffect(() => {
+    if (disabled) setIsVisible(false)
     return () => {
-      if (timerRef.current) {
+      if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current)
+        timerRef.current = null
       }
     }
-  }, [])
+  }, [disabled])
 
   // 计算 transform 原点
   const getTransformOrigin = () => {
@@ -164,9 +167,9 @@ export function Tooltip({
   const getTransform = () => {
     switch (effectiveSide) {
       case "top":
-        return "translate(-50%, -100%)"
+        return "translate(0%, -100%)"
       case "bottom":
-        return "translate(-50%, 0%)"
+        return "translate(0%, 0%)"
       case "left":
         return "translate(-100%, -50%)"
       case "right":
@@ -178,7 +181,7 @@ export function Tooltip({
     <div
       ref={tooltipRef}
       className={cn(
-        "fixed z-[9999] px-2 py-1 text-xs font-medium whitespace-nowrap",
+        "fixed z-[9999] px-2 py-1 text-xs font-medium w-max max-w-[calc(100vw-24px)] whitespace-normal wrap-anywhere",
         "bg-popover text-popover-foreground",
         "rounded-md shadow-md border border-border",
         "animate-in fade-in-0 zoom-in-95 duration-200",
@@ -191,6 +194,7 @@ export function Tooltip({
         transform: getTransform(),
         transformOrigin: getTransformOrigin(),
       }}
+      id={tooltipId}
       role="tooltip"
       onKeyDown={handleKeyDown}
     >
@@ -202,8 +206,11 @@ export function Tooltip({
     <div
       className={cn("inline-flex items-center", triggerClassName)}
       ref={triggerRef}
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
+      onMouseEnter={show}
+      onMouseLeave={hide}
+      onFocus={show}
+      onBlur={hide}
+      aria-describedby={tooltipElement ? tooltipId : undefined}
       onKeyDown={handleKeyDown}
       role="button"
       tabIndex={0}
