@@ -1881,7 +1881,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorRef, MarkdownEditorProps>
                                                 const Icon = getPropertyIcon(type);
                                                 
                                                 return (
-                                                    <div key={key} className="grid grid-cols-[144px_1fr] gap-x-4 items-start py-0.5">
+                                                    <div key={key} className="grid grid-cols-1 sm:grid-cols-[144px_1fr] max-sm:wrap-anywhere gap-x-4 items-start py-0.5">
                                                         {/* Property Key */}
                                                         <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground/80 hover:text-foreground select-none h-6">
                                                             <Icon className="size-3.5 shrink-0 text-muted-foreground/50" />
