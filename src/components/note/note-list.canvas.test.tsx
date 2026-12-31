@@ -86,7 +86,7 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
     DropdownMenuItem: ({ children }: { children: React.ReactNode }) => <button type="button">{children}</button>,
 }));
 
-function Harness({ onSelectNote = vi.fn() }: { onSelectNote?: (note: Note, previewMode?: boolean) => void }) {
+function Harness({ onSelectNote = vi.fn(), initialMode = "flat-file" }: { initialMode?: ViewModeType; onSelectNote?: (note: Note, previewMode?: boolean) => void }) {
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
     const [searchKeyword, setSearchKeyword] = useState("");
@@ -94,7 +94,7 @@ function Harness({ onSelectNote = vi.fn() }: { onSelectNote?: (note: Note, previ
     const [currentPathHash, setCurrentPathHash] = useState("");
     const [pathHashMap, setPathHashMap] = useState<Record<string, string>>({});
     const [shareFilter, setShareFilter] = useState<ShareFilterType>(null);
-    const [viewMode, setViewMode] = useState<ViewModeType>("flat-file");
+    const [viewMode, setViewMode] = useState<ViewModeType>(initialMode);
 
     return (
         <NoteList
@@ -143,6 +143,20 @@ describe("NoteList canvas files", () => {
                 pager: { page: 1, pageSize: 10, totalRows: 1, totalPages: 1 },
             })
         );
+    });
+
+    it("counts attachments separately from notes while paginating both together", async () => {
+        const files = Array.from({ length: 10 }, (_, i) => ({
+            path: `board-${i}.canvas`, pathHash: `canvas-${i}`, size: 50, ctime: 10, mtime: 20,
+        }));
+        mocks.handleFolderNotes.mockImplementation((...args) => args.at(-1)({ list: [
+            { path: "note.md", pathHash: "note", ctime: 10, mtime: 20, updatedTimestamp: 10 },
+        ] }));
+        mocks.handleFolderFiles.mockImplementation((...args) => args.at(-1)({ list: files }));
+        render(<Harness initialMode="folder" />);
+
+        expect(await screen.findByText("1 / 2")).toBeInTheDocument();
+        expect(screen.getByText("1 ui.note.note / 10 ui.file.file")).toBeInTheDocument();
     });
 
     it("opens .canvas files via onSelectNote instead of FilePreview", async () => {

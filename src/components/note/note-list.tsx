@@ -461,7 +461,7 @@ export function NoteList({ vault, vaults, onVaultChange, onSelectNote, onCreateN
                 const filesList = fileData?.list || [];
                 setNotes(notesList);
                 setFiles(filesList);
-                setTotalRows(notesList.length + filesList.length);
+                setTotalRows(notesList.length);
                 setFilesTotalRows(filesList.length);
                 setLoading(false);
                 setFileLoading(false);
