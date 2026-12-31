@@ -51,7 +51,13 @@ export function VersionOverview({ showUpgrade = true, children }: { showUpgrade?
         }
     }, [])
 
-    const safeVersionNewLink = getSafeHttpUrl(versionInfo?.versionNewLink)
+    // 服务端的 versionNewLink 指向最新标签，已安装版本只复用其发布源。
+    const tag = versionInfo?.version?.replace(/^v/, "")
+    const releaseBase = [
+        "https://github.com/haierkeys/fast-note-sync-service/releases/tag/",
+        "https://cnb.cool/haierkeys/fast-note-sync-service/-/releases/tag/",
+    ].find(base => versionInfo?.versionNewLink?.startsWith(base))
+    const currentReleaseUrl = releaseBase && tag && /^\d+\.\d+\.\d+$/.test(tag) ? releaseBase + tag : null
     const safeReleaseUrl = getSafeHttpUrl(updateResult?.releaseUrl || versionInfo?.versionNewLink)
 
     const handleCheckUpdate = async () => {
@@ -248,9 +254,9 @@ export function VersionOverview({ showUpgrade = true, children }: { showUpgrade?
                             <code className="font-mono text-muted-foreground">{t("ui.common.loading")}</code>
                         ) : (
                             <>
-                                {safeVersionNewLink ? (
+                                {currentReleaseUrl ? (
                                     <a
-                                        href={safeVersionNewLink}
+                                        href={currentReleaseUrl}
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         className="font-mono text-primary hover:underline"
